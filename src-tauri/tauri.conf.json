@@ -7,11 +7,15 @@
   },
   "package": {
     "productName": "BooQ",
-    "version": "1.0.0"
+    "version": "1.13.1"
   },
   "tauri": {
     "allowlist": {
       "all": false,
+      "protocol": {
+        "asset": true,
+        "assetScope": []
+      },
       "shell": {
         "all": false,
         "open": true

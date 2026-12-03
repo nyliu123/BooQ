@@ -1,6 +1,6 @@
 [package]
 name = "booq"
-version = "1.0.0"
+version = "1.13.1"
 description = "BooQ - AI驱动的智能题库生成工具"
 authors = ["BooQ Team"]
 license = "MIT"
@@ -12,7 +12,7 @@ rust-version = "1.70"
 tauri-build = { version = "1.5", features = [] }
 
 [dependencies]
-tauri = { version = "1.5", features = [ "dialog-all", "fs-all", "path-all", "window-all", "os-all", "global-shortcut-all", "clipboard-all", "shell-open"] }
+tauri = { version = "1.5", features = [ "protocol-asset", "dialog-all", "fs-all", "path-all", "window-all", "os-all", "global-shortcut-all", "clipboard-all", "shell-open"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.35", features = ["full"] }
@@ -33,6 +33,7 @@ pdf = "0.8"
 lopdf = "0.31"
 async-trait = "0.1"
 dotenvy = "0.15"
+tempfile = "3"
 
 [features]
 default = ["custom-protocol"]

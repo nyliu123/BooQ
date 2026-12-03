@@ -11,7 +11,7 @@ use tauri::AppHandle;
 use base64::{Engine as _, engine::general_purpose};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use lopdf::{Document, dictionary};
+use lopdf::Document;
 
 // ==================== PaddleOCR-VL API 数据结构 ====================
 
@@ -216,126 +216,19 @@ impl PaddleOCRClient {
 
 /// 从 PDF 中提取单页，返回单页 PDF 的字节数据
 fn extract_pdf_single_page(file_path: &str, page_number: u32) -> Result<Vec<u8>> {
-    let doc = Document::load(file_path)?;
+    let mut doc = Document::load(file_path)?;
     let pages = doc.get_pages();
     let total_pages = pages.len() as u32;
-    
     if page_number == 0 || page_number > total_pages {
         return Err(anyhow!("页码 {} 超出范围 (1-{})", page_number, total_pages));
     }
-    
-    // 获取目标页面的对象 ID
-    let target_page_id = pages.iter()
-        .nth(page_number as usize - 1)
-        .map(|(_, &id)| id)
-        .ok_or_else(|| anyhow!("无法找到第 {} 页", page_number))?;
-    
-    // 创建新的单页 PDF
-    let mut new_doc = Document::with_version("1.5");
-    
-    // 复制目标页面需要的所有对象
-    let mut object_map = std::collections::HashMap::new();
-    copy_object_recursive(&doc, &mut new_doc, target_page_id, &mut object_map)?;
-    
-    // 获取新文档中的页面 ID
-    let new_page_id = *object_map.get(&target_page_id)
-        .ok_or_else(|| anyhow!("复制页面失败"))?;
-    
-    // 创建页面树
-    let pages_id = new_doc.add_object(lopdf::dictionary! {
-        "Type" => "Pages",
-        "Kids" => vec![new_page_id.into()],
-        "Count" => 1,
-    });
-    
-    // 更新页面的 Parent 引用
-    if let Ok(page_dict) = new_doc.get_object_mut(new_page_id) {
-        if let lopdf::Object::Dictionary(ref mut dict) = page_dict {
-            dict.set("Parent", pages_id);
-        }
-    }
-    
-    // 创建文档目录
-    let catalog_id = new_doc.add_object(lopdf::dictionary! {
-        "Type" => "Catalog",
-        "Pages" => pages_id,
-    });
-    
-    // 设置文档 trailer
-    new_doc.trailer.set("Root", catalog_id);
-    
-    // 保存到内存缓冲区
+    // 保留原页面树的继承资源和循环引用，由 lopdf 删除其他页面。
+    let removed_pages: Vec<u32> = pages.keys().copied().filter(|page| *page != page_number).collect();
+    doc.delete_pages(&removed_pages);
+    doc.prune_objects();
     let mut buffer = Vec::new();
-    new_doc.save_to(&mut buffer)?;
-    
+    doc.save_to(&mut buffer)?;
     Ok(buffer)
-}
-
-/// 递归复制 PDF 对象
-fn copy_object_recursive(
-    src_doc: &Document,
-    dst_doc: &mut Document,
-    obj_id: lopdf::ObjectId,
-    object_map: &mut std::collections::HashMap<lopdf::ObjectId, lopdf::ObjectId>,
-) -> Result<lopdf::ObjectId> {
-    // 如果已经复制过，直接返回
-    if let Some(&new_id) = object_map.get(&obj_id) {
-        return Ok(new_id);
-    }
-    
-    // 获取源对象
-    let obj = src_doc.get_object(obj_id)?;
-    
-    // 深度复制对象，处理引用
-    let new_obj = copy_object_value(src_doc, dst_doc, obj.clone(), object_map)?;
-    
-    // 添加到新文档
-    let new_id = dst_doc.add_object(new_obj);
-    object_map.insert(obj_id, new_id);
-    
-    Ok(new_id)
-}
-
-/// 复制 PDF 对象值，递归处理引用
-fn copy_object_value(
-    src_doc: &Document,
-    dst_doc: &mut Document,
-    obj: lopdf::Object,
-    object_map: &mut std::collections::HashMap<lopdf::ObjectId, lopdf::ObjectId>,
-) -> Result<lopdf::Object> {
-    match obj {
-        lopdf::Object::Reference(ref_id) => {
-            // 递归复制引用的对象
-            let new_id = copy_object_recursive(src_doc, dst_doc, ref_id, object_map)?;
-            Ok(lopdf::Object::Reference(new_id))
-        }
-        lopdf::Object::Array(arr) => {
-            let mut new_arr = Vec::new();
-            for item in arr {
-                new_arr.push(copy_object_value(src_doc, dst_doc, item, object_map)?);
-            }
-            Ok(lopdf::Object::Array(new_arr))
-        }
-        lopdf::Object::Dictionary(dict) => {
-            let mut new_dict = lopdf::Dictionary::new();
-            for (key, value) in dict.into_iter() {
-                // 跳过 Parent 引用，我们会在后面设置
-                if key.as_slice() != b"Parent" {
-                    new_dict.set(key.clone(), copy_object_value(src_doc, dst_doc, value.clone(), object_map)?);
-                }
-            }
-            Ok(lopdf::Object::Dictionary(new_dict))
-        }
-        lopdf::Object::Stream(stream) => {
-            let mut new_dict = lopdf::Dictionary::new();
-            for (key, value) in stream.dict.into_iter() {
-                new_dict.set(key.clone(), copy_object_value(src_doc, dst_doc, value.clone(), object_map)?);
-            }
-            Ok(lopdf::Object::Stream(lopdf::Stream::new(new_dict, stream.content)))
-        }
-        // 其他类型直接返回
-        other => Ok(other),
-    }
 }
 
 /// 获取文件存储路径
@@ -351,6 +244,69 @@ fn get_file_storage_path(app_handle: &AppHandle, file_id: &str) -> PathBuf {
             .join("files")
     };
     base_path.join(file_id)
+}
+
+/// 为题目提取读取指定页面，避免整书转换或整书缓存混入。
+pub async fn get_question_page_markdown(
+    app_handle: &AppHandle,
+    file_id: &str,
+    page_number: u32,
+) -> Result<String> {
+    let file = crate::file_manager::get_file_info(app_handle, file_id).await?;
+    if file.file_type != "pdf" {
+        if file.file_type == "txt" { return Ok(fs::read_to_string(file.path)?); }
+        return Err(anyhow!("不支持的文件类型: {}", file.file_type));
+    }
+    let output_dir = get_file_storage_path(app_handle, file_id)
+        .join("markdown").join("question_pages").join(format!("{:04}", page_number));
+    let cached = output_dir.join("page.md");
+    if cached.exists() {
+        return Ok(crate::markdown_figures::nested_links(&fs::read_to_string(cached)?, false));
+    }
+    let content = recognize_pdf_page(app_handle, &file.path, page_number).await?;
+    if !std::path::Path::new(&file.path).parent().is_some_and(|book| book.join("meta.json").is_file()) {
+        return Err(anyhow!("文件已删除，取消保存页面识别缓存"));
+    }
+    fs::create_dir_all(&output_dir)?;
+    fs::write(cached, crate::markdown_figures::nested_links(&content, true))?;
+    Ok(content)
+}
+
+async fn recognize_pdf_page(app_handle: &AppHandle, file_path: &str, page_number: u32) -> Result<String> {
+    let book = std::path::Path::new(file_path).parent().ok_or_else(|| anyhow!("文件存储目录不存在"))?;
+    let work = tempfile::tempdir()?;
+    let mut work_output = work.path().join("output");
+    let config = crate::config::get_config_sync(app_handle);
+    let storage_path = if config.storage_path.is_empty() { None } else { Some(config.storage_path.as_str()) };
+    let content = if config.local_ocr_enabled {
+        crate::local_ocr::recognize_with_images(app_handle, file_path, page_number, &work_output).await?
+    } else if config.use_paddle_ocr && is_paddle_ocr_configured(&config) {
+        convert_pdf_with_paddle_ocr_config(file_path, &work_output, page_number, &config).await?
+    } else if crate::mineru_service::MineruService::check_command_available_with_storage(storage_path) {
+        // MinerU 仅接收这一页的 PDF，不读取可能无法正确分页的整书 Markdown。
+        let source_path = file_path.to_owned();
+        let single_page = tauri::async_runtime::spawn_blocking(move || {
+            extract_pdf_single_page(&source_path, page_number)
+        }).await??;
+        let input = work.path().join("page.pdf");
+        fs::write(&input, single_page)?;
+        let results = crate::mineru_service::MineruService::new()
+            .convert_pdf_full_with_storage(&input.to_string_lossy(), &work_output, storage_path).await?;
+        let markdown_path = results.first().ok_or_else(|| anyhow!("当前页转换未返回内容"))?;
+        work_output = std::path::Path::new(markdown_path).parent().ok_or_else(|| anyhow!("转换输出目录不存在"))?.to_path_buf();
+        fs::read_to_string(markdown_path)?
+    } else {
+        let source_path = file_path.to_owned();
+        tauri::async_runtime::spawn_blocking(move || -> Result<String> {
+            let doc = lopdf::Document::load(source_path)?;
+            let text = doc.extract_text(&[page_number])?;
+            if text.trim().is_empty() {
+                return Err(anyhow!("当前页没有可提取的文本，请在设置中配置 OCR 后重试"));
+            }
+            Ok(format_as_markdown(&text))
+        }).await??
+    };
+    crate::markdown_figures::archive(book, page_number, &work_output, &content)
 }
 
 /// 将页面转换为 Markdown（使用 PaddleOCR-VL）
@@ -382,28 +338,7 @@ pub async fn convert_page_to_markdown(
     
     // 根据文件类型进行处理
     let markdown_content = match file_info.file_type.as_str() {
-        "pdf" => {
-            // 获取配置
-            let config = crate::config::get_config_sync(app_handle);
-            let storage_path = if config.storage_path.is_empty() { None } else { Some(config.storage_path.as_str()) };
-            
-            // 优先使用 PaddleOCR（如果启用且配置了）
-            if config.use_paddle_ocr && is_paddle_ocr_configured(&config) {
-                logger::info("ocr", "使用 PaddleOCR API 进行转换");
-                convert_pdf_with_paddle_ocr_config(&file_info.path, &markdown_dir, page_number, &config).await?
-            }
-            // 其次使用 MinerU（如果命令可用，并传入存储路径检查模型）
-            else if crate::mineru_service::MineruService::check_command_available_with_storage(storage_path) {
-                logger::info("ocr", "使用 MinerU 本地工具进行转换");
-                convert_pdf_with_mineru(app_handle, &file_info.path, &markdown_dir, page_number, storage_path).await?
-            }
-            // 最后回退到简单文本提取
-            else {
-                logger::warn("ocr", "MinerU 命令不可用，使用简单文本提取（效果较差）");
-                logger::warn("ocr", "请在设置 > 工具部署中安装 MinerU，或启用 PaddleOCR");
-                convert_pdf_page_to_markdown(&file_info.path, page_number).await?
-            }
-        }
+        "pdf" => get_question_page_markdown(app_handle, file_id, page_number).await?,
         "txt" => {
             logger::debug("ocr", "读取纯文本文件");
             let content = fs::read_to_string(&file_info.path)?;
@@ -416,6 +351,7 @@ pub async fn convert_page_to_markdown(
     };
     
     // 保存 Markdown 到缓存
+    if !meta_path.is_file() { return Err(anyhow!("文件已删除，取消保存 Markdown")); }
     fs::create_dir_all(&markdown_dir)?;
     fs::write(&md_file_path, &markdown_content)?;
     logger::info("ocr", &format!("页面 {} 转换完成，已保存到缓存", page_number));
@@ -448,20 +384,17 @@ async fn convert_pdf_with_paddle_ocr_config(
     let md_filename = output_dir.join(format!("{:04}_page.md", page_number));
     fs::write(&md_filename, &normalized_content)?;
     
-    // 下载并保存图片
     for (img_path, img_url) in &result.markdown.images {
-        let full_img_path = output_dir.join(img_path);
-        if let Some(parent) = full_img_path.parent() {
-            fs::create_dir_all(parent)?;
+        let relative = std::path::Path::new(img_path);
+        if !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
+            return Err(anyhow!("OCR 返回了无效的图片路径"));
         }
-        
-        if let Ok(img_response) = client.client.get(img_url).send().await {
-            if let Ok(img_bytes) = img_response.bytes().await {
-                let _ = fs::write(&full_img_path, &img_bytes);
-            }
-        }
+        let target = output_dir.join(relative);
+        if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
+        let bytes = client.client.get(img_url).send().await?.error_for_status()?.bytes().await?;
+        fs::write(target, &bytes)?;
     }
-    
+
     Ok(normalized_content)
 }
 
@@ -763,6 +696,10 @@ pub async fn clear_markdown_cache(
             if md_file_path.exists() {
                 fs::remove_file(&md_file_path)?;
             }
+            let question_page_dir = markdown_dir.join("question_pages").join(format!("{:04}", page));
+            if question_page_dir.exists() {
+                fs::remove_dir_all(question_page_dir)?;
+            }
         }
         None => {
             // 删除所有缓存
@@ -807,5 +744,42 @@ impl OCRClient {
         
         let ocr_response: OCRResponse = response.json().await?;
         Ok(ocr_response.results)
+    }
+}
+
+#[cfg(test)]
+mod question_page_tests {
+    use super::*;
+    use lopdf::{dictionary, Object, Stream};
+
+    #[test]
+    fn single_page_pdf_preserves_inherited_font_and_excludes_other_page() {
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let font_id = doc.add_object(dictionary! {"Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica"});
+        let mut kids = Vec::new();
+        for text in ["first page", "second page"] {
+            let content = doc.add_object(Stream::new(dictionary! {}, format!("BT /F1 12 Tf ({}) Tj ET", text).into_bytes()));
+            let page = doc.add_object(dictionary! {"Type" => "Page", "Parent" => pages_id, "Contents" => content});
+            kids.push(Object::Reference(page));
+        }
+        doc.objects.insert(pages_id, dictionary! {
+            "Type" => "Pages", "Kids" => kids, "Count" => 2,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+            "Resources" => dictionary! {"Font" => dictionary! {"F1" => font_id}},
+        }.into());
+        let catalog = doc.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages_id});
+        doc.trailer.set("Root", catalog);
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.pdf");
+        doc.save(&source).unwrap();
+        let bytes = extract_pdf_single_page(source.to_str().unwrap(), 2).unwrap();
+        let page = Document::load_mem(&bytes).unwrap();
+        assert_eq!(page.get_pages().len(), 1);
+        let text = page.extract_text(&[1]).unwrap();
+        assert!(text.contains("second page"), "{}", text);
+        assert!(!text.contains("first page"));
+        assert!(extract_pdf_single_page(source.to_str().unwrap(), 0).is_err());
+        assert!(extract_pdf_single_page(source.to_str().unwrap(), 3).is_err());
     }
 }

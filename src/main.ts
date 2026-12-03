@@ -1,10 +1,8 @@
 // BooQ 前端主入口
 // TypeScript + Tauri API
 
-import { invoke } from '@tauri-apps/api/tauri';
 import { appWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/api/dialog';
-import { listen } from '@tauri-apps/api/event';
 
 import { FileManager } from './modules/fileManager';
 import { PreviewManager } from './modules/previewManager';
@@ -42,7 +40,12 @@ async function initApp() {
     await previewManager.init();
 
     // 初始化题目管理器
-    questionManager = new QuestionManager();
+    questionManager = new QuestionManager((fileId, citation) => {
+        if (fileManager.getCurrentFile()?.id !== fileId) return;
+        showWorkspace('reader');
+        document.getElementById('workspace-trigger')?.focus();
+        void previewManager.openCitation(fileId, citation);
+    });
     await questionManager.init();
 
     // 初始化右键菜单
@@ -57,11 +60,38 @@ async function initApp() {
 
     // 绑定预览操作事件
     bindPreviewEvents();
+    document.getElementById('show-reader')?.addEventListener('click', () => showWorkspace('reader'));
+    document.getElementById('show-exercises')?.addEventListener('click', () => showWorkspace('exercises'));
+    const picker = document.getElementById('workspace-switch') as HTMLDetailsElement | null;
+    document.addEventListener('pointerdown', event => {
+        if (picker?.open && event.target instanceof Node && !picker.contains(event.target)) picker.open = false;
+    });
+    picker?.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && picker.open) {
+            picker.open = false;
+            document.getElementById('workspace-trigger')?.focus();
+        }
+    });
 
     // 绑定设置事件
     bindSettingsEvents();
 
     console.log('BooQ 初始化完成');
+}
+
+function showWorkspace(view: 'reader' | 'exercises') {
+    const workspace = document.getElementById('workspace');
+    if (!workspace) return;
+    workspace.dataset.view = view;
+    const label = document.getElementById('workspace-label');
+    if (label) label.textContent = view === 'reader' ? '教材' : '习题';
+    document.getElementById('show-reader')?.setAttribute('aria-pressed', String(view === 'reader'));
+    document.getElementById('show-exercises')?.setAttribute('aria-pressed', String(view === 'exercises'));
+    const picker = document.getElementById('workspace-switch') as HTMLDetailsElement | null;
+    if (picker?.open) {
+        picker.open = false;
+        document.getElementById('workspace-trigger')?.focus();
+    }
 }
 
 // 绑定标题栏按钮事件
@@ -128,29 +158,15 @@ function bindPreviewEvents() {
             const target = e.currentTarget as HTMLElement;
             const mode = target.dataset.mode;
             if (mode) {
-                document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-                target.classList.add('active');
                 previewManager.setMode(mode as 'source' | 'markdown' | 'code');
             }
         });
     });
-
-    // 转换为 Markdown 按钮
-    document.getElementById('btn-convert-md')?.addEventListener('click', async () => {
-        await previewManager.convertToMarkdown();
-    });
+    document.getElementById('btn-toggle-markdown-mode')?.addEventListener('click', () => previewManager.toggleMarkdownMode());
 
     // 重新识别按钮
     document.getElementById('btn-refresh-ocr')?.addEventListener('click', async () => {
         await previewManager.refreshCurrentPage();
-    });
-
-    // 开始分析按钮
-    document.getElementById('btn-start-analysis')?.addEventListener('click', async () => {
-        const currentFile = fileManager.getCurrentFile();
-        if (currentFile) {
-            await questionManager.startAnalysis(currentFile.id);
-        }
     });
 
     // 翻页按钮
@@ -171,14 +187,6 @@ function bindPreviewEvents() {
         }
     });
 
-    // 题目翻页
-    document.getElementById('btn-prev-question')?.addEventListener('click', () => {
-        questionManager.prevQuestion();
-    });
-
-    document.getElementById('btn-next-question')?.addEventListener('click', () => {
-        questionManager.nextQuestion();
-    });
 }
 
 // 绑定设置事件

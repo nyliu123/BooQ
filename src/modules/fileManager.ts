@@ -113,23 +113,21 @@ export class FileManager {
     }
 
     async selectFile(fileId: string) {
+        if (this.currentFile?.id === fileId) return;
         const file = this.files.find(f => f.id === fileId);
         if (!file) return;
 
         this.currentFile = file;
         this.renderFileList();
 
-        // 通知预览管理器加载文件
+        // 文件选择后立即切换题库，避免等待预览时仍向旧文件展示提取结果。
+        const questionManager = getQuestionManager();
+        const questionsLoaded = questionManager?.loadQuestions(file.id);
         const previewManager = getPreviewManager();
         if (previewManager) {
             await previewManager.loadFile(file);
         }
-
-        // 加载已有的题目
-        const questionManager = getQuestionManager();
-        if (questionManager) {
-            await questionManager.loadQuestions(file.id);
-        }
+        await questionsLoaded;
     }
 
     getCurrentFile(): FileInfo | null {
@@ -202,13 +200,17 @@ export class FileManager {
     // 确认删除
     async confirmDelete() {
         if (!this.fileToDelete) return;
+        const fileId = this.fileToDelete;
 
         try {
-            await invoke('delete_file', { fileId: this.fileToDelete });
+            await invoke('delete_file', { fileId });
             
             // 如果删除的是当前文件，清除选择
-            if (this.currentFile?.id === this.fileToDelete) {
+            if (this.currentFile?.id === fileId) {
                 this.currentFile = null;
+                const cleanup = getPreviewManager()?.clearFile();
+                getQuestionManager()?.clearFile();
+                await cleanup?.catch(error => console.error('释放预览资源失败:', error));
             }
 
             await this.refreshFileList();

@@ -16,6 +16,13 @@ mod question_analyzer;
 mod config;
 mod utils;
 mod logger;
+mod directory_index;
+mod local_ocr;
+mod book_jobs;
+mod exercise_ingestion;
+mod question_conversations;
+mod textbook_tool;
+mod markdown_figures;
 
 fn main() {
     // 加载 .env 文件（开发环境）
@@ -32,7 +39,7 @@ fn main() {
             
             // 记录启动日志
             logger::info("system", "BooQ 应用启动");
-            
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -44,10 +51,27 @@ fn main() {
             commands::copy_file,
             commands::get_file_content,
             commands::get_file_page,
+            commands::get_pdf_preview_path,
+            commands::get_markdown_image_path,
+            commands::get_directory_index,
+            commands::set_directory_offset,
+            commands::start_book_processing,
+            commands::start_exercise_processing,
+            commands::get_book_processing_status,
+            commands::stop_book_processing,
+            commands::get_question_conversation,
+            commands::send_question_message,
+            commands::get_local_ocr_status,
+            commands::deploy_local_ocr,
+            commands::cancel_local_ocr_deploy,
+            commands::stop_local_ocr,
+            commands::enable_local_ocr,
+            commands::test_local_ocr,
             commands::get_total_pages,
             
             // OCR 和 Markdown 转换命令
             commands::convert_page_to_markdown,
+            commands::get_citation_page_text,
             commands::get_markdown_content,
             commands::get_markdown_source,
             commands::check_paddle_ocr_configured,
@@ -55,6 +79,7 @@ fn main() {
             commands::clear_markdown_cache,
             
             // AI 分析命令
+            commands::extract_page_questions,
             commands::start_analysis,
             commands::stop_analysis,
             commands::get_analysis_progress,
@@ -90,6 +115,12 @@ fn main() {
             commands::get_logs,
             commands::clear_logs,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
+                book_jobs::cancel_all();
+                local_ocr::shutdown();
+            }
+        });
 }

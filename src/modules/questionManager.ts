@@ -1,10 +1,13 @@
 // 题目管理模块
 
 import { invoke } from '@tauri-apps/api/tauri';
-
-// 引入 marked 和 katex
-declare const marked: any;
-declare const renderMathInElement: any;
+import { QuestionChat } from './questionChat';
+import { loadMarkdownFigures } from './markdownFigures';
+import { layoutChoiceOptions } from './choiceOptions';
+import { renderExerciseMarkdown } from './exerciseMarkdown';
+import { enableFigurePreview } from './figureViewer';
+import DOMPurify from 'dompurify';
+import type { TextbookCitation } from './textbookCitations';
 
 export interface Question {
     id: string;
@@ -36,22 +39,97 @@ export class QuestionManager {
     private currentFileId: string | null = null;
     private analysisTimer: number | null = null;
     private showingAnswer: boolean = false;
+    private extracting: boolean = false;
+    private loadRevision: number = 0;
+    private chat: QuestionChat;
+
+    constructor(openCitation?: (fileId: string, citation: TextbookCitation) => void) {
+        this.chat = new QuestionChat(openCitation);
+    }
 
     async init() {
         // 初始化
     }
 
-    async loadQuestions(fileId: string) {
-        this.currentFileId = fileId;
-        
-        try {
-            this.questions = await invoke<Question[]>('get_questions', { fileId });
-            this.currentIndex = 0;
-            this.renderQuestions();
-        } catch (error) {
-            console.error('加载题目失败:', error);
+    clearFile() {
+        this.chat.clear();
+        this.loadRevision++;
+        this.currentFileId = null;
+        this.questions = [];
+        this.currentIndex = 0;
+        this.showingAnswer = false;
+        this.stopProgressPolling();
+        this.hideProgress();
+        this.renderQuestions();
+    }
+
+    async loadQuestions(fileId: string, exercisePage?: number) {
+        const revision = ++this.loadRevision;
+        const previous = this.currentFileId === fileId ? this.getCurrentQuestion() : null;
+        if (this.currentFileId !== fileId) {
+            this.chat.clear();
             this.questions = [];
+            this.currentIndex = 0;
+            this.hideProgress();
+            this.renderQuestions();
+        }
+        this.currentFileId = fileId;
+        try {
+            const questions = await invoke<Question[]>('get_questions', { fileId });
+            if (revision !== this.loadRevision) return;
+            this.questions = questions.sort((a, b) => a.page_number - b.page_number);
+            const selected = exercisePage !== undefined
+                ? this.questions.findIndex(question => question.page_number >= exercisePage)
+                : previous ? this.questions.findIndex(question => question.id === previous.id) : -1;
+            this.currentIndex = Math.max(selected, 0);
+            const preserve = selected >= 0 && JSON.stringify(previous) === JSON.stringify(this.questions[selected]);
+            this.renderQuestions(preserve);
+        } catch (error) {
+            if (revision !== this.loadRevision) return;
+            console.error('加载题目失败:', error);
             this.renderEmptyState();
+        }
+    }
+
+    async extractCurrentPage(fileId: string, pageNumber: number) {
+        if (this.extracting) return;
+        this.extracting = true;
+        const button = document.getElementById('btn-start-analysis') as HTMLButtonElement | null;
+        if (button) button.disabled = true;
+        this.showProgress();
+        this.setExtractionStatus(`正在提取第 ${pageNumber} 页的题目，请稍候...`, false);
+        try {
+            const questions = await invoke<Question[]>('extract_page_questions', { fileId, pageNumber });
+            if (this.currentFileId !== fileId) return;
+            this.loadRevision++;
+            this.questions = questions.sort((a, b) => a.page_number - b.page_number);
+            const firstIndex = this.questions.findIndex(question => question.page_number === pageNumber);
+            this.currentIndex = Math.max(firstIndex, 0);
+            this.renderQuestions();
+            const count = this.questions.filter(question => question.page_number === pageNumber).length;
+            this.showProgress();
+            this.setExtractionStatus(`第 ${pageNumber} 页提取完成，${count} 道题目已自动保存`, true);
+        } catch (error) {
+            console.error('提取当前页题目失败:', error);
+            if (this.currentFileId === fileId) {
+                this.setExtractionStatus(`第 ${pageNumber} 页提取失败：${String(error)}。原题库已保留。`, false);
+            }
+        } finally {
+            this.extracting = false;
+            if (button) button.disabled = false;
+        }
+    }
+
+    private setExtractionStatus(message: string, completed: boolean) {
+        const text = document.getElementById('progress-text');
+        if (text) {
+            text.setAttribute('role', 'status');
+            text.textContent = message;
+        }
+        const bar = document.querySelector('.progress-bar') as HTMLElement | null;
+        if (bar) {
+            bar.style.width = completed ? '100%' : '0%';
+            bar.setAttribute('aria-valuenow', completed ? '100' : '0');
         }
     }
 
@@ -87,11 +165,14 @@ export class QuestionManager {
         
         this.analysisTimer = window.setInterval(async () => {
             if (!this.currentFileId) return;
+            const fileId = this.currentFileId;
+            const revision = this.loadRevision;
 
             try {
                 const progress = await invoke<AnalysisProgress>('get_analysis_progress', {
-                    fileId: this.currentFileId
+                    fileId
                 });
+                if (revision !== this.loadRevision || this.currentFileId !== fileId) return;
 
                 this.updateProgress(progress);
 
@@ -147,27 +228,24 @@ export class QuestionManager {
         }
     }
 
-    private renderQuestions() {
-        const container = document.getElementById('question-panel');
-        const navigation = document.getElementById('question-navigation');
+    private renderQuestions(preserveCurrent = false) {
         const countSpan = document.getElementById('question-count');
 
+        if (countSpan) countSpan.textContent = `${this.questions.length} 题`;
+
         if (this.questions.length === 0) {
+            this.chat.clear();
             this.renderEmptyState();
-            if (navigation) navigation.style.display = 'none';
             return;
         }
 
-        // 显示导航
-        if (navigation) navigation.style.display = 'flex';
-        
         // 更新计数
         if (countSpan) {
             countSpan.textContent = `${this.questions.length} 题`;
         }
 
         // 渲染当前题目
-        this.renderCurrentQuestion();
+        if (!preserveCurrent) this.renderCurrentQuestion();
         this.updateQuestionNavigation();
     }
 
@@ -178,39 +256,24 @@ export class QuestionManager {
         const question = this.questions[this.currentIndex];
         this.showingAnswer = false;
 
-        container.innerHTML = `
+        container.innerHTML = DOMPurify.sanitize(`
             <div class="question-card">
-                <div class="question-meta">
-                    <span class="question-tag type-${question.question_type}">
-                        ${question.question_type === 'example' ? '例题' : '习题'}
-                    </span>
-                    ${question.chapter ? `<span class="question-tag">${question.chapter}</span>` : ''}
-                    ${question.section ? `<span class="question-tag">${question.section}</span>` : ''}
-                    <span class="question-tag">第 ${question.page_number} 页</span>
-                </div>
+                <aside class="question-stem" aria-label="题干">
+                <div class="question-stem-scroll">
+                <h3 class="question-chapter" id="question-chapter"></h3>
+                <div class="question-content" id="question-text"></div>
                 
-                <div class="question-content" id="question-text">
-                    ${marked.parse(question.question_text)}
-                </div>
-                
-                ${question.knowledge_points.length > 0 ? `
-                    <div class="question-meta">
-                        <strong>知识点：</strong>
-                        ${question.knowledge_points.map(kp => 
-                            `<span class="question-tag">${kp}</span>`
-                        ).join('')}
-                    </div>
-                ` : ''}
-                
-                <button class="btn btn-outline-success btn-show-answer" id="btn-show-answer">
+
+
+                ${question.answer || question.analysis ? `<button class="btn btn-outline-success btn-show-answer" id="btn-show-answer">
                     <i class="bi bi-eye"></i> 显示解析
-                </button>
+                </button>` : ''}
                 
                 <div class="question-answer" id="question-answer" style="display: none;">
                     <div class="question-answer-header">
                         <i class="bi bi-check-circle"></i> 答案
                     </div>
-                    <div id="answer-text">${marked.parse(question.answer)}</div>
+                    <div id="answer-text"></div>
                 </div>
                 
                 ${question.analysis ? `
@@ -218,11 +281,27 @@ export class QuestionManager {
                         <div class="question-analysis-header">
                             <i class="bi bi-lightbulb"></i> 详细解析
                         </div>
-                        <div id="analysis-text">${marked.parse(question.analysis)}</div>
+                        <div id="analysis-text"></div>
                     </div>
                 ` : ''}
+                </div>
+                <nav class="question-navigation" id="question-navigation" aria-label="本章题目">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-prev-question"><i class="bi bi-chevron-left"></i> 上一题</button>
+                    <span class="question-index" id="question-index" aria-live="polite"></span>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-next-question">下一题 <i class="bi bi-chevron-right"></i></button>
+                </nav>
+                </aside>
+                <div class="question-discussion">
+                    <div class="question-reading"><section class="question-conversation" id="question-conversation" aria-label="本题独立会话"></section></div>
+                    <div class="question-composer" id="question-composer"></div>
+                </div>
             </div>
-        `;
+        `, { USE_PROFILES: { html: true } });
+
+        const title = document.getElementById('question-chapter');
+        if (title) title.textContent = question.chapter || '习题';
+        document.getElementById('btn-prev-question')?.addEventListener('click', () => this.prevQuestion());
+        document.getElementById('btn-next-question')?.addEventListener('click', () => this.nextQuestion());
 
         // 绑定显示答案按钮
         const showAnswerBtn = document.getElementById('btn-show-answer');
@@ -230,8 +309,19 @@ export class QuestionManager {
             this.toggleAnswer();
         });
 
-        // 渲染数学公式
-        this.renderMath(container);
+        for (const [id, source] of [
+            ['question-text', question.question_text], ['answer-text', question.answer], ['analysis-text', question.analysis],
+        ]) {
+            const target = document.getElementById(id);
+            if (target) {
+                renderExerciseMarkdown(target, source);
+                enableFigurePreview(target);
+            }
+        }
+        const stem = document.getElementById('question-text');
+        if (stem) layoutChoiceOptions(stem);
+        loadMarkdownFigures(container, question.file_id, question.page_number);
+        void this.chat.mount(question);
     }
 
     private toggleAnswer() {
@@ -256,36 +346,20 @@ export class QuestionManager {
         this.showingAnswer = !this.showingAnswer;
     }
 
-    private renderMath(container: HTMLElement) {
-        if (typeof renderMathInElement !== 'undefined') {
-            renderMathInElement(container, {
-                delimiters: [
-                    { left: '$$', right: '$$', display: true },
-                    { left: '$', right: '$', display: false },
-                    { left: '\\[', right: '\\]', display: true },
-                    { left: '\\(', right: '\\)', display: false }
-                ],
-                throwOnError: false
-            });
-        }
+    private chapterQuestionIndexes() {
+        const current = this.getCurrentQuestion();
+        return current ? this.questions.flatMap((question, index) => question.chapter === current.chapter ? [index] : []) : [];
     }
 
     private updateQuestionNavigation() {
+        const indexes = this.chapterQuestionIndexes();
+        const position = indexes.indexOf(this.currentIndex);
         const indexSpan = document.getElementById('question-index');
-        const prevBtn = document.getElementById('btn-prev-question') as HTMLButtonElement;
-        const nextBtn = document.getElementById('btn-next-question') as HTMLButtonElement;
-
-        if (indexSpan) {
-            indexSpan.textContent = `${this.currentIndex + 1} / ${this.questions.length}`;
-        }
-
-        if (prevBtn) {
-            prevBtn.disabled = this.currentIndex <= 0;
-        }
-
-        if (nextBtn) {
-            nextBtn.disabled = this.currentIndex >= this.questions.length - 1;
-        }
+        const prevBtn = document.getElementById('btn-prev-question') as HTMLButtonElement | null;
+        const nextBtn = document.getElementById('btn-next-question') as HTMLButtonElement | null;
+        if (indexSpan) indexSpan.textContent = `${position + 1} / ${indexes.length}`;
+        if (prevBtn) prevBtn.disabled = position <= 0;
+        if (nextBtn) nextBtn.disabled = position >= indexes.length - 1;
     }
 
     private renderEmptyState() {
@@ -295,26 +369,23 @@ export class QuestionManager {
                 <div class="empty-state">
                     <i class="bi bi-journal-text"></i>
                     <p>暂无题目</p>
-                    <p class="text-muted">上传文件并开始分析后，题目将在这里展示</p>
+                    <p class="text-muted">展开习题索引，选择要练习的章节</p>
                 </div>
             `;
         }
     }
 
-    prevQuestion() {
-        if (this.currentIndex > 0) {
-            this.currentIndex--;
-            this.renderCurrentQuestion();
-            this.updateQuestionNavigation();
-        }
-    }
+    prevQuestion() { this.moveQuestion(-1); }
 
-    nextQuestion() {
-        if (this.currentIndex < this.questions.length - 1) {
-            this.currentIndex++;
-            this.renderCurrentQuestion();
-            this.updateQuestionNavigation();
-        }
+    nextQuestion() { this.moveQuestion(1); }
+
+    private moveQuestion(step: number) {
+        const indexes = this.chapterQuestionIndexes();
+        const next = indexes[indexes.indexOf(this.currentIndex) + step];
+        if (next === undefined) return;
+        this.currentIndex = next;
+        this.renderCurrentQuestion();
+        this.updateQuestionNavigation();
     }
 
     getQuestions(): Question[] {

@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/favicon.ico" sizes="any">
     <title>BooQ - 智能题库生成器</title>
     <!-- Bootstrap CSS from BootCDN -->
     <link href="https://cdn.bootcdn.net/ajax/libs/twitter-bootstrap/5.3.2/css/bootstrap.min.css" rel="stylesheet">
@@ -22,6 +23,13 @@
                 <span class="app-title">BooQ</span>
                 <span class="app-subtitle">智能题库生成器</span>
             </div>
+            <details class="workspace-switch" id="workspace-switch">
+                <summary id="workspace-trigger"><span id="workspace-label">教材</span><i class="bi bi-chevron-down" aria-hidden="true"></i></summary>
+                <nav aria-label="工作区">
+                    <button type="button" id="show-reader" aria-pressed="true" aria-controls="reader-workspace">教材</button>
+                    <button type="button" id="show-exercises" aria-pressed="false" aria-controls="exercise-workspace">习题</button>
+                </nav>
+            </details>
             <div class="titlebar-right">
                 <button class="titlebar-btn" id="btn-theme" title="切换主题">
                     <i class="bi bi-circle-half"></i>
@@ -42,7 +50,7 @@
         </header>
 
         <!-- 主内容区 -->
-        <main class="main-content">
+        <main class="main-content" id="workspace" data-view="reader">
             <!-- 左侧：文件书架 -->
             <aside class="sidebar sidebar-left">
                 <div class="sidebar-header">
@@ -59,33 +67,54 @@
                         <p class="text-muted">点击上方按钮上传文件</p>
                     </div>
                 </div>
+                <section class="book-directory" id="book-directory" aria-labelledby="directory-heading" hidden>
+                    <div class="directory-heading">
+                        <button type="button" class="directory-disclosure" id="directory-heading" aria-expanded="true" aria-controls="directory-body"><i class="bi bi-chevron-down" aria-hidden="true"></i> 章节目录</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-rebuild-directory">重新识别</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-open-directory-offset" disabled>页面校正</button>
+                    </div>
+                    <div id="directory-body">
+                    <p id="directory-status" role="status"></p>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-stop-book-processing" hidden>停止自动识别</button>
+                    <form id="directory-manual-form" hidden>
+                        <label for="directory-start-page">目录所在 PDF 页码</label>
+                        <input type="number" min="1" step="1" required id="directory-start-page">
+                        <button type="submit" class="btn btn-sm btn-outline-primary" id="btn-use-directory-page">从此页识别</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-dismiss-directory-recovery">取消</button>
+                    </form>
+                    <nav aria-label="章节目录"><ul id="directory-entries"></ul></nav>
+                    </div>
+                </section>
+                <details id="exercise-directory" class="exercise-directory" hidden>
+                    <summary>习题索引</summary>
+                    <p id="exercise-directory-status" role="status"></p>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-stop-exercise-processing" hidden>停止识别</button>
+                    <ul id="exercise-directory-entries"></ul>
+                </details>
             </aside>
 
             <!-- 中间：预览窗口 -->
-            <section class="preview-panel">
+            <section class="preview-panel" id="reader-workspace" aria-label="阅读器">
                 <div class="preview-header">
                     <div class="preview-tabs">
                         <button class="tab-btn active" data-mode="source">源文件</button>
-                        <button class="tab-btn" data-mode="markdown">MD文件</button>
-                        <button class="tab-btn" data-mode="code">代码文件</button>
+                        <button class="tab-btn" data-mode="markdown">Markdown文件</button>
                     </div>
                     <div class="preview-actions">
                         <button class="btn btn-sm btn-outline-secondary" id="btn-refresh-ocr" title="重新识别当前页">
                             <i class="bi bi-arrow-clockwise"></i>
                         </button>
-                        <button class="btn btn-sm btn-outline-primary" id="btn-convert-md" title="转换为Markdown">
-                            <i class="bi bi-file-earmark-text"></i> 转换成Markdown格式
-                        </button>
-                        <button class="btn btn-sm btn-outline-success" id="btn-start-analysis" title="开始分析">
-                            <i class="bi bi-play-fill"></i> 开始分析
-                        </button>
                     </div>
                 </div>
+                <p id="citation-location" class="citation-location" role="status" hidden></p>
+                <div class="preview-stage">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-toggle-markdown-mode" hidden aria-label="切换到代码模式" title="切换到代码模式"><i class="bi bi-book" aria-hidden="true"></i></button>
                 <div class="preview-content" id="preview-content">
                     <div class="empty-state">
                         <i class="bi bi-file-earmark-richtext"></i>
                         <p>选择左侧文件进行预览</p>
                     </div>
+                </div>
                 </div>
                 <div class="preview-footer">
                     <div class="page-navigation">
@@ -104,27 +133,18 @@
                 </div>
             </section>
 
-            <!-- 右侧：输出窗口 -->
-            <aside class="sidebar sidebar-right">
+            <!-- 独立习题答疑视图 -->
+            <section class="exercise-workspace" id="exercise-workspace" aria-label="习题答疑">
                 <div class="sidebar-header">
-                    <h3>题库输出</h3>
+                    <h3>习题答疑</h3>
                     <span class="question-count" id="question-count">0 题</span>
                 </div>
                 <div class="question-panel" id="question-panel">
                     <div class="empty-state">
                         <i class="bi bi-journal-text"></i>
                         <p>暂无题目</p>
-                        <p class="text-muted">上传文件并开始分析后，题目将在这里展示</p>
+                        <p class="text-muted">展开习题索引，选择要练习的章节</p>
                     </div>
-                </div>
-                <div class="question-navigation" id="question-navigation" style="display: none;">
-                    <button class="btn btn-sm btn-outline-secondary" id="btn-prev-question">
-                        <i class="bi bi-chevron-left"></i> 上一题
-                    </button>
-                    <span class="question-index" id="question-index">1 / 1</span>
-                    <button class="btn btn-sm btn-outline-secondary" id="btn-next-question">
-                        下一题 <i class="bi bi-chevron-right"></i>
-                    </button>
                 </div>
                 <div class="analysis-progress" id="analysis-progress" style="display: none;">
                     <div class="progress">
@@ -133,8 +153,21 @@
                     </div>
                     <p class="progress-text" id="progress-text">准备分析中...</p>
                 </div>
-            </aside>
+            </section>
         </main>
+        <dialog class="directory-offset-dialog" id="directory-offset-dialog" aria-labelledby="directory-offset-title">
+            <form id="directory-offset-form">
+                <h2 id="directory-offset-title">页面校正</h2>
+                <label for="directory-offset">PDF 页码 − 印刷页码</label>
+                <input type="number" step="1" required autofocus class="form-control" id="directory-offset" aria-describedby="directory-offset-hint">
+                <p id="directory-offset-hint">例如印刷第 1 页在 PDF 第 12 页，填 11。</p>
+                <p id="directory-offset-error" role="alert"></p>
+                <div class="directory-offset-actions">
+                    <button type="button" class="btn btn-outline-secondary" id="btn-cancel-directory-offset">取消</button>
+                    <button type="submit" class="btn btn-primary" id="btn-save-directory-offset">保存</button>
+                </div>
+            </form>
+        </dialog>
 
         <!-- 右键菜单 -->
         <div class="context-menu" id="context-menu" style="display: none;">
@@ -235,6 +268,21 @@
                                         <input type="radio" name="theme" value="system" checked>
                                         <span><i class="bi bi-circle-half"></i> 跟随系统</span>
                                     </label>
+                                </div>
+                            </div>
+                            <div class="settings-section">
+                                <h5>习题会话</h5>
+                                <div class="form-group">
+                                    <label for="chat-send-key">发送快捷键</label>
+                                    <select class="form-select" id="chat-send-key">
+                                        <option value="enter">Enter 发送，Shift + Enter 换行</option>
+                                        <option value="modifier-enter">Ctrl / ⌘ + Enter 发送，Enter 换行</option>
+                                    </select>
+                                </div>
+                                <div class="form-group">
+                                    <label for="chat-assistant-identity">助手身份描述</label>
+                                    <textarea class="form-control" id="chat-assistant-identity" rows="3" maxlength="2000" placeholder="留空使用默认的学习辅导助手"></textarea>
+                                    <small>题干由当前题目自动生成。</small>
                                 </div>
                             </div>
                         </div>
@@ -339,6 +387,26 @@
 
                         <!-- 工具部署 -->
                         <div class="settings-section-panel" id="section-tools">
+                            <div class="settings-section local-ocr-panel">
+                                <h5>推荐本地 OCR · PaddleOCR-VL-1.6 <span class="tool-badge" id="local-ocr-badge">未检测</span></h5>
+                                <p class="section-desc">0.9B 识别模型配合 PP-DocLayoutV3 版面分析，适合 8 GB NVIDIA 显卡。模型从官方 Hugging Face 仓库下载，完成后离线识别中文、公式和表格，无需 API 密钥。</p>
+                                <p id="local-ocr-hardware" class="tool-desc">进入本页后自动检测硬件与部署状态。</p>
+                                <p class="tool-desc">部署目录：<code id="local-ocr-directory">检测中...</code></p>
+                                <div class="local-ocr-actions">
+                                    <button type="button" class="btn btn-primary" id="btn-deploy-local-ocr">一键部署并启用</button>
+                                    <button type="button" class="btn btn-outline-secondary" id="btn-cancel-local-ocr" disabled>取消部署</button>
+                                    <button type="button" class="btn btn-outline-secondary" id="btn-check-local-ocr">检测状态</button>
+                                    <button type="button" class="btn btn-outline-secondary" id="btn-stop-local-ocr" disabled>释放显存</button>
+                                </div>
+                                <label class="local-ocr-enable"><input type="checkbox" id="toggle-local-ocr" disabled> 优先使用本地 OCR（识别时按需加载）</label>
+                                <p id="local-ocr-status" role="status">尚未检测。首次部署需联网下载数 GB 文件。</p>
+                                <progress id="local-ocr-progress" aria-label="当前部署下载任务进度" hidden></progress>
+                                <details id="local-ocr-log-details"><summary>部署日志</summary><pre id="local-ocr-logs" tabindex="0" aria-label="本地 OCR 部署日志"></pre></details>
+                                <p class="tool-desc">先打开需要识别的 PDF，再测试当前预览页。启用后，页面转换、题目提取和目录识别会自动使用本地模型；关闭 APP 会释放模型显存。</p>
+                                <button type="button" class="btn btn-outline-primary" id="btn-test-local-ocr" disabled>试识别当前预览页</button>
+                                <p id="local-ocr-test-status" role="status"></p>
+                                <details id="local-ocr-test-output" hidden><summary>本次识别结果</summary><pre id="local-ocr-test-result" tabindex="0" aria-label="本地 OCR 识别结果"></pre></details>
+                            </div>
                             <div class="settings-section">
                                 <h5>MinerU 本地 OCR 工具</h5>
                                 <p class="section-desc">使用 MinerU 进行本地文档解析，无需联网，无使用限额。需要按顺序完成：1. 安装模块 → 2. 安装依赖 → 3. 下载模型 → 4. 配置</p>

@@ -11,6 +11,23 @@ use tauri::AppHandle;
 // 全局配置缓存
 static CONFIG_CACHE: Lazy<RwLock<Option<AppConfig>>> = Lazy::new(|| RwLock::new(None));
 
+#[cfg(test)]
+mod local_ocr_config_tests {
+    use super::*;
+
+    #[test]
+    fn old_configuration_loads_without_enabling_new_runtime() {
+        let old = r#"{"storage_path":"","theme":"system","models":[],"reading_model":"","analysis_model":"","solving_model":""}"#;
+        let mut config: AppConfig = serde_json::from_str(old).unwrap();
+        assert!(!config.local_ocr_enabled);
+        assert!(config.local_ocr_directory.is_empty());
+        config.local_ocr_enabled = true;
+        let saved = serde_json::to_string(&config).unwrap();
+        let loaded: AppConfig = serde_json::from_str(&saved).unwrap();
+        assert!(loaded.local_ocr_enabled);
+    }
+}
+
 /// 获取配置文件路径
 fn get_config_path(app_handle: &AppHandle) -> PathBuf {
     app_handle
@@ -32,10 +49,14 @@ pub fn init_config(app_dir: &Path) {
             reading_model: String::new(),
             analysis_model: String::new(),
             solving_model: String::new(),
+            chat_modifier_enter: false,
+            chat_assistant_identity: String::new(),
             use_paddle_ocr: false,
             mineru_installed: false,
             paddle_ocr_url: String::new(),
             paddle_ocr_token: String::new(),
+            local_ocr_enabled: false,
+            local_ocr_directory: String::new(),
         };
         
         if let Ok(content) = serde_json::to_string_pretty(&default_config) {
@@ -65,10 +86,14 @@ pub async fn get_config(app_handle: &AppHandle) -> Result<AppConfig> {
             reading_model: String::new(),
             analysis_model: String::new(),
             solving_model: String::new(),
+            chat_modifier_enter: false,
+            chat_assistant_identity: String::new(),
             use_paddle_ocr: false,
             mineru_installed: false,
             paddle_ocr_url: String::new(),
             paddle_ocr_token: String::new(),
+            local_ocr_enabled: false,
+            local_ocr_directory: String::new(),
         })
     }
 }
@@ -104,15 +129,22 @@ pub fn get_config_sync(app_handle: &AppHandle) -> AppConfig {
         reading_model: String::new(),
         analysis_model: String::new(),
         solving_model: String::new(),
+        chat_modifier_enter: false,
+        chat_assistant_identity: String::new(),
         use_paddle_ocr: false,
         mineru_installed: false,
         paddle_ocr_url: String::new(),
         paddle_ocr_token: String::new(),
+        local_ocr_enabled: false,
+        local_ocr_directory: String::new(),
     }
 }
 
 /// 保存配置
 pub async fn save_config(app_handle: &AppHandle, config: AppConfig) -> Result<()> {
+    if config.chat_assistant_identity.chars().count() > 2000 {
+        return Err(anyhow::anyhow!("助手身份描述不能超过 2000 字符"));
+    }
     let config_path = get_config_path(app_handle);
     
     // 确保目录存在

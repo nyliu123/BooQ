@@ -1,0 +1,370 @@
+{
+  "version": "1.4.1",
+  "book": "操作系统原理教程（第4版）.pdf",
+  "scope": "直接调用最终 worker 和清单；从磁盘 PDF 重新识别，无 OCR 缓存；含模型加载、页首检查、33 个目标页；不含 APP 文件导入、目录调度、题库和会话持久化。旧题库和会话未修改。",
+  "previous_app_processing_seconds": 456.8,
+  "previous_scope": "上一轮 APP 导入元数据创建至最后一个会话保存，非本轮配对全流程基准",
+  "optimized_ocr_seconds": 227.547,
+  "model_load_seconds": 10.359,
+  "heading_seconds": 5.938,
+  "directory_elapsed_seconds": 103.5,
+  "page_count": 33,
+  "exercise_ocr_seconds": 123.938,
+  "peak_allocated_gpu_mb": 2098,
+  "peak_reserved_gpu_mb": 2808,
+  "validation": {
+    "directory_targets": 266,
+    "question_numbers_and_source_pages": 173,
+    "minimum_page_text_similarity_to_previous_ocr": 0.99489,
+    "note": "题号和来源页码逐节比较通过；文字相似度不是人工准确率评估。"
+  },
+  "paired_page_benchmarks": [
+    {
+      "pdf_page": 6,
+      "batch_1_seconds": 15.656,
+      "batch_8_seconds": 13.937
+    },
+    {
+      "pdf_page": 36,
+      "batch_1_seconds": 14.782,
+      "batch_8_seconds": 4.922
+    },
+    {
+      "pdf_page": 82,
+      "batch_1_seconds": 14.687,
+      "batch_8_seconds": 5.703
+    }
+  ],
+  "pages": [
+    {
+      "page": 6,
+      "ok": true,
+      "seconds": 13.23399999999674,
+      "peak_gpu_mb": 2045,
+      "peak_reserved_gpu_mb": 2242,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 7,
+      "ok": true,
+      "seconds": 14.125,
+      "peak_gpu_mb": 1986,
+      "peak_reserved_gpu_mb": 2242,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 8,
+      "ok": true,
+      "seconds": 13.875,
+      "peak_gpu_mb": 2040,
+      "peak_reserved_gpu_mb": 2242,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 9,
+      "ok": true,
+      "seconds": 15.421999999998661,
+      "peak_gpu_mb": 1985,
+      "peak_reserved_gpu_mb": 2242,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 10,
+      "ok": true,
+      "seconds": 15.18800000000192,
+      "peak_gpu_mb": 1983,
+      "peak_reserved_gpu_mb": 2242,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 11,
+      "ok": true,
+      "seconds": 15.296999999998661,
+      "peak_gpu_mb": 1986,
+      "peak_reserved_gpu_mb": 2242,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 36,
+      "ok": true,
+      "seconds": 5.10899999999674,
+      "peak_gpu_mb": 1992,
+      "peak_reserved_gpu_mb": 2256,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 37,
+      "ok": true,
+      "seconds": 5.469000000004598,
+      "peak_gpu_mb": 2015,
+      "peak_reserved_gpu_mb": 2260,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 54,
+      "ok": true,
+      "seconds": 6.077999999994063,
+      "peak_gpu_mb": 2035,
+      "peak_reserved_gpu_mb": 2260,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 55,
+      "ok": true,
+      "seconds": 5.297000000005937,
+      "peak_gpu_mb": 2039,
+      "peak_reserved_gpu_mb": 2260,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 82,
+      "ok": true,
+      "seconds": 5.952999999994063,
+      "peak_gpu_mb": 2028,
+      "peak_reserved_gpu_mb": 2260,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 83,
+      "ok": true,
+      "seconds": 6.312000000005355,
+      "peak_gpu_mb": 2053,
+      "peak_reserved_gpu_mb": 2390,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 84,
+      "ok": true,
+      "seconds": 4.125,
+      "peak_gpu_mb": 1998,
+      "peak_reserved_gpu_mb": 2390,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 113,
+      "ok": true,
+      "seconds": 5.531999999999243,
+      "peak_gpu_mb": 2067,
+      "peak_reserved_gpu_mb": 2524,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 114,
+      "ok": true,
+      "seconds": 5.546999999998661,
+      "peak_gpu_mb": 2007,
+      "peak_reserved_gpu_mb": 2524,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 115,
+      "ok": true,
+      "seconds": 3.7810000000026776,
+      "peak_gpu_mb": 2025,
+      "peak_reserved_gpu_mb": 2524,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 137,
+      "ok": true,
+      "seconds": 4.75,
+      "peak_gpu_mb": 1991,
+      "peak_reserved_gpu_mb": 2524,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 138,
+      "ok": true,
+      "seconds": 2.5780000000013388,
+      "peak_gpu_mb": 1990,
+      "peak_reserved_gpu_mb": 2526,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 155,
+      "ok": true,
+      "seconds": 5.985000000000582,
+      "peak_gpu_mb": 2003,
+      "peak_reserved_gpu_mb": 2526,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 156,
+      "ok": true,
+      "seconds": 5.468000000000757,
+      "peak_gpu_mb": 2039,
+      "peak_reserved_gpu_mb": 2526,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 176,
+      "ok": true,
+      "seconds": 4.046999999998661,
+      "peak_gpu_mb": 2069,
+      "peak_reserved_gpu_mb": 2662,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 198,
+      "ok": true,
+      "seconds": 2.7969999999986612,
+      "peak_gpu_mb": 1991,
+      "peak_reserved_gpu_mb": 2662,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 214,
+      "ok": true,
+      "seconds": 3.3909999999959837,
+      "peak_gpu_mb": 1980,
+      "peak_reserved_gpu_mb": 2662,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 232,
+      "ok": true,
+      "seconds": 4.609000000004016,
+      "peak_gpu_mb": 2020,
+      "peak_reserved_gpu_mb": 2662,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 249,
+      "ok": true,
+      "seconds": 2.625,
+      "peak_gpu_mb": 1979,
+      "peak_reserved_gpu_mb": 2662,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 259,
+      "ok": true,
+      "seconds": 5.5939999999973224,
+      "peak_gpu_mb": 2098,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 275,
+      "ok": true,
+      "seconds": 4.296999999998661,
+      "peak_gpu_mb": 2029,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 295,
+      "ok": true,
+      "seconds": 5.9060000000026776,
+      "peak_gpu_mb": 2051,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 312,
+      "ok": true,
+      "seconds": 6.14100000000326,
+      "peak_gpu_mb": 2050,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 313,
+      "ok": true,
+      "seconds": 2.811999999998079,
+      "peak_gpu_mb": 1952,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 328,
+      "ok": true,
+      "seconds": 3.0780000000013388,
+      "peak_gpu_mb": 1988,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 346,
+      "ok": true,
+      "seconds": 3.235000000000582,
+      "peak_gpu_mb": 2004,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    },
+    {
+      "page": 362,
+      "ok": true,
+      "seconds": 3.4219999999986612,
+      "peak_gpu_mb": 1996,
+      "peak_reserved_gpu_mb": 2808,
+      "layout_device": "cpu",
+      "recognition_device": "gpu:0",
+      "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU"
+    }
+  ]
+}

@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "booq"
-version = "1.0.0"
+version = "1.13.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -217,6 +217,7 @@ dependencies = [
  "sha2",
  "tauri",
  "tauri-build",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "uuid",

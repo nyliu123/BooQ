@@ -1,6 +1,6 @@
 {
   "name": "booq",
-  "version": "1.0.0",
+  "version": "1.13.1",
   "description": "将书（Book）的结尾变成问题（Q）- AI驱动的智能题库生成工具",
   "author": "BooQ Team",
   "license": "MIT",
@@ -11,7 +11,8 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "@tauri-apps/api": "^1.5.3"
+    "@tauri-apps/api": "^1.5.3",
+    "dompurify": "^3.5.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^1.5.11",

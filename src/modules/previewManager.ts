@@ -2,12 +2,17 @@
 
 import { invoke } from '@tauri-apps/api/tauri';
 import { FileInfo } from './fileManager';
+import { PDFPreview } from './pdfPreview';
+import { loadMarkdownFigures } from './markdownFigures';
+import DOMPurify from 'dompurify';
+import { DirectoryManager } from './directoryManager';
+import { getQuestionManager } from '../main';
+import { highlightQuote, type TextbookCitation } from './textbookCitations';
 
 // 引入 marked 和 katex
 declare const marked: any;
 declare const katex: any;
 declare const renderMathInElement: any;
-declare const pdfjsLib: any;
 
 interface PageContent {
     page_number: number;
@@ -19,30 +24,110 @@ interface PageContent {
 
 export class PreviewManager {
     private currentFile: FileInfo | null = null;
-    private currentPage: number = 1;
-    private totalPages: number = 1;
+    private currentPage: number = 0;
+    private totalPages: number = 0;
     private mode: 'source' | 'markdown' | 'code' = 'source';
+    private markdownRequests = new Map<string, Promise<string>>();
     private markdownCache: Map<number, string> = new Map();
-    private isLoading: boolean = false;
-    private pendingOCRPages: Set<number> = new Set();
+    private pdfPreview = new PDFPreview();
+    private citationRevision = 0;
+    private directory = new DirectoryManager(page => this.goToPage(page), async (fileId, exercisePage) => {
+        const manager = getQuestionManager();
+        if (manager) await manager.loadQuestions(fileId, exercisePage);
+    });
+
+    async openCitation(fileId: string, citation: TextbookCitation) {
+        const file = this.currentFile;
+        const page = citation.page;
+        if (file?.id !== fileId || !Number.isInteger(page) || page < 1 || page > this.totalPages) return;
+        const revision = ++this.citationRevision;
+        this.pdfPreview.cancelRender();
+        this.currentPage = page;
+        this.mode = citation.region ? 'source' : 'markdown';
+        this.updateModeControls();
+        this.updatePageControls();
+        this.setCitationLocation(`教材引用 · PDF 第 ${page} 页`);
+        const current = () => this.currentFile === file && this.currentPage === page && this.citationRevision === revision;
+        try {
+            if (citation.region) {
+                await this.renderCurrentPage();
+                if (!current()) return;
+                if (this.pdfPreview.markRegion(document.getElementById('preview-content'), citation.region)) return;
+            } else {
+                const container = document.getElementById('preview-content');
+                if (container) this.showLoading(container, '正在定位教材摘录…');
+                const markdown = await invoke<string>('get_citation_page_text', { fileId, pageNumber: page });
+                if (!current()) return;
+                this.markdownCache.set(page, this.normalizeLatex(markdown));
+                await this.renderCurrentPage();
+                if (!current()) return;
+                const body = document.querySelector<HTMLElement>('#preview-content .markdown-body');
+                if (body && highlightQuote(body, citation.quote)) return;
+            }
+            this.setCitationLocation(`已打开 PDF 第 ${page} 页，未能定位摘录`);
+        } catch {
+            if (current()) {
+                this.mode = 'source';
+                this.updateModeControls();
+                await this.renderCurrentPage();
+                if (current()) this.setCitationLocation(`已打开 PDF 第 ${page} 页，未能定位摘录`);
+            }
+        }
+    }
+
+    private setCitationLocation(text = '') {
+        const location = document.getElementById('citation-location');
+        if (location) { location.textContent = text; location.hidden = !text; }
+    }
+
+    private clearCitation() {
+        this.citationRevision++;
+        this.setCitationLocation();
+    }
 
     async init() {
+        this.directory.init();
+        window.addEventListener('beforeunload', () => {
+            void this.pdfPreview.destroy().catch(error => console.error('释放 PDF 失败:', error));
+        });
         this.updatePageControls();
     }
 
     async loadFile(file: FileInfo) {
+        this.clearCitation();
+        const cleanup = this.pdfPreview.destroy();
         this.currentFile = file;
         this.currentPage = 1;
         this.totalPages = file.total_pages;
         this.markdownCache.clear();
+        void this.directory.loadFile(file);
         
         this.updatePageControls();
+        await cleanup;
+        if (this.currentFile !== file) return;
         await this.renderCurrentPage();
     }
 
+    async clearFile() {
+        this.clearCitation();
+        this.directory.clearFile();
+        this.currentFile = null;
+        this.currentPage = 0;
+        this.totalPages = 0;
+        this.markdownCache.clear();
+        delete (window as any).retryOCR;
+        document.getElementById('preview-content')?.classList.remove('text-mode');
+        this.showEmptyState();
+        this.updatePageControls();
+        await this.pdfPreview.destroy();
+    }
+
     setMode(mode: 'source' | 'markdown' | 'code') {
+        this.clearCitation();
         const previousMode = this.mode;
+        this.pdfPreview.cancelRender();
         this.mode = mode;
+        this.updateModeControls();
         
         // 如果切换到 markdown 或 code 模式，自动触发 OCR
         if ((mode === 'markdown' || mode === 'code') && previousMode === 'source') {
@@ -52,21 +137,56 @@ export class PreviewManager {
         }
     }
 
+    toggleMarkdownMode() {
+        if (this.mode !== 'source' && !this.markdownPending()) this.setMode(this.mode === 'markdown' ? 'code' : 'markdown');
+    }
+
+    private updateModeControls() {
+        const source = this.mode === 'source';
+        document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach(button => {
+            button.classList.toggle('active', button.dataset.mode === (source ? 'source' : 'markdown'));
+        });
+        const toggle = document.getElementById('btn-toggle-markdown-mode');
+        if (!toggle) return;
+        toggle.hidden = source;
+        this.updateMarkdownBusy();
+        const code = this.mode === 'code';
+        toggle.title = code ? '切换到预览模式' : '切换到代码模式';
+        toggle.setAttribute('aria-label', toggle.title);
+        toggle.querySelector('i')?.setAttribute('class', code ? 'bi bi-code-slash' : 'bi bi-book');
+    }
+
+    private markdownPending() {
+        return this.currentFile !== null && this.markdownRequests.has(`${this.currentFile.id}:${this.currentPage}`);
+    }
+
+    private updateMarkdownBusy() {
+        const toggle = document.getElementById('btn-toggle-markdown-mode') as HTMLButtonElement | null;
+        if (toggle) toggle.disabled = this.markdownPending();
+    }
+
+    private requestMarkdown(fileId: string, pageNumber: number) {
+        const key = `${fileId}:${pageNumber}`;
+        const pending = this.markdownRequests.get(key);
+        if (pending) return pending;
+        const request = invoke<string>('convert_page_to_markdown', { fileId, pageNumber }).finally(() => {
+            this.markdownRequests.delete(key);
+            this.updateMarkdownBusy();
+        });
+        this.markdownRequests.set(key, request);
+        this.updateMarkdownBusy();
+        return request;
+    }
+
     // 显示加载状态
-    private showLoading(container: HTMLElement, message: string = '正在识别中，请稍候...') {
-        this.isLoading = true;
+    private showLoading(container: HTMLElement, message: string = '正在识别中，请稍候...', hint: string = '正在将文档转换为 Markdown 格式') {
         container.innerHTML = `
             <div class="loading-state">
                 <div class="loading-spinner"></div>
                 <p class="loading-text">${message}</p>
-                <p class="loading-hint">正在将文档转换为 Markdown 格式</p>
+                <p class="loading-hint">${hint}</p>
             </div>
         `;
-    }
-
-    // 隐藏加载状态
-    private hideLoading() {
-        this.isLoading = false;
     }
 
     // 带 OCR 的页面渲染
@@ -76,6 +196,9 @@ export class PreviewManager {
             this.showEmptyState();
             return;
         }
+
+        const file = this.currentFile;
+        const page = this.currentPage;
 
         // 检查缓存
         if (this.markdownCache.has(this.currentPage)) {
@@ -88,20 +211,17 @@ export class PreviewManager {
 
         try {
             // 调用 OCR 转换
-            const markdown = await invoke<string>('convert_page_to_markdown', {
-                fileId: this.currentFile.id,
-                pageNumber: this.currentPage
-            });
+            const markdown = await this.requestMarkdown(file.id, page);
+            if (this.currentFile !== file) return;
             
             // 保存到缓存
-            this.markdownCache.set(this.currentPage, markdown);
+            this.markdownCache.set(page, markdown);
             
             // 渲染页面
-            this.hideLoading();
             await this.renderCurrentPage();
         } catch (error) {
+            if (this.currentFile !== file) return;
             console.error('OCR 识别失败:', error);
-            this.hideLoading();
             container.innerHTML = `
                 <div class="empty-state error-state">
                     <i class="bi bi-exclamation-triangle"></i>
@@ -118,6 +238,7 @@ export class PreviewManager {
     }
 
     private updatePageControls() {
+        this.updateMarkdownBusy();
         const prevBtn = document.getElementById('btn-prev-page') as HTMLButtonElement;
         const nextBtn = document.getElementById('btn-next-page') as HTMLButtonElement;
         const pageInput = document.getElementById('input-page') as HTMLInputElement;
@@ -126,6 +247,7 @@ export class PreviewManager {
         if (prevBtn) prevBtn.disabled = this.currentPage <= 1;
         if (nextBtn) nextBtn.disabled = this.currentPage >= this.totalPages;
         if (pageInput) {
+            pageInput.disabled = !this.currentFile;
             pageInput.value = this.currentPage.toString();
             pageInput.max = this.totalPages.toString();
         }
@@ -133,12 +255,14 @@ export class PreviewManager {
     }
 
     async renderCurrentPage() {
+        this.pdfPreview.cancelRender();
         const container = document.getElementById('preview-content');
         if (!container || !this.currentFile) {
             this.showEmptyState();
             return;
         }
 
+        const file = this.currentFile;
         try {
             switch (this.mode) {
                 case 'source':
@@ -152,6 +276,7 @@ export class PreviewManager {
                     break;
             }
         } catch (error) {
+            if (this.currentFile !== file) return;
             console.error('渲染页面失败:', error);
             container.innerHTML = `
                 <div class="empty-state">
@@ -185,73 +310,24 @@ export class PreviewManager {
 
     private async renderPDF(container: HTMLElement) {
         if (!this.currentFile) return;
-
-        try {
-            const pageContent = await invoke<PageContent>('get_file_page', {
-                fileId: this.currentFile.id,
-                pageNumber: this.currentPage
-            });
-
-            // 创建 PDF 预览容器
-            container.innerHTML = `
-                <div class="pdf-container">
-                    <canvas id="pdf-canvas"></canvas>
-                </div>
-            `;
-
-            // 使用 PDF.js 渲染
-            await this.renderPDFWithPDFJS(pageContent.content);
-        } catch (error) {
-            throw error;
-        }
-    }
-
-    private async renderPDFWithPDFJS(base64Content: string) {
-        // 使用全局 pdfjsLib
-        if (typeof pdfjsLib === 'undefined') {
-            throw new Error('PDF.js 库未加载');
-        }
-
-        // 解码 base64
-        const pdfData = atob(base64Content);
-        const pdfArray = new Uint8Array(pdfData.length);
-        for (let i = 0; i < pdfData.length; i++) {
-            pdfArray[i] = pdfData.charCodeAt(i);
-        }
-
-        // 加载 PDF
-        const loadingTask = pdfjsLib.getDocument({ data: pdfArray });
-        const pdf = await loadingTask.promise;
-
-        // 渲染页面
-        const page = await pdf.getPage(this.currentPage);
-        const scale = 1.5;
-        const viewport = page.getViewport({ scale });
-
-        const canvas = document.getElementById('pdf-canvas') as HTMLCanvasElement;
-        if (!canvas) return;
-
-        const context = canvas.getContext('2d');
-        if (!context) return;
-
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
-
-        const renderContext = {
-            canvasContext: context,
-            viewport: viewport
-        };
-
-        await page.render(renderContext).promise;
+        container.classList.remove('text-mode');
+        this.showLoading(container, `正在加载第 ${this.currentPage} 页...`, '正在加载文档，请稍候');
+        await this.pdfPreview.render(container, this.currentFile.id, this.currentFile.size, this.currentPage, totalPages => {
+            this.totalPages = totalPages;
+            this.updatePageControls();
+        });
     }
 
     private async renderText(container: HTMLElement) {
         if (!this.currentFile) return;
+        const file = this.currentFile;
+        const page = this.currentPage;
 
         const pageContent = await invoke<PageContent>('get_file_page', {
-            fileId: this.currentFile.id,
-            pageNumber: this.currentPage
+            fileId: file.id,
+            pageNumber: page
         });
+        if (this.currentFile !== file) return;
 
         container.innerHTML = `
             <div class="text-preview">${this.escapeHtml(pageContent.content)}</div>
@@ -261,6 +337,8 @@ export class PreviewManager {
 
     private async renderMarkdownMode(container: HTMLElement) {
         if (!this.currentFile) return;
+        const file = this.currentFile;
+        const page = this.currentPage;
 
         // 检查缓存
         let markdown = this.markdownCache.get(this.currentPage);
@@ -270,17 +348,14 @@ export class PreviewManager {
             this.showLoading(container, `正在识别第 ${this.currentPage} 页...`);
             
             try {
-                markdown = await invoke<string>('convert_page_to_markdown', {
-                    fileId: this.currentFile.id,
-                    pageNumber: this.currentPage
-                });
+                markdown = await this.requestMarkdown(file.id, page);
+                if (this.currentFile !== file) return;
                 // 规范化 LaTeX 代码
                 markdown = this.normalizeLatex(markdown);
-                this.markdownCache.set(this.currentPage, markdown);
-                this.hideLoading();
+                this.markdownCache.set(page, markdown);
             } catch (error) {
+                if (this.currentFile !== file) return;
                 console.error('OCR 识别失败:', error);
-                this.hideLoading();
                 container.innerHTML = `
                     <div class="empty-state error-state">
                         <i class="bi bi-exclamation-triangle"></i>
@@ -297,8 +372,10 @@ export class PreviewManager {
         }
 
         // 渲染 Markdown
-        const html = marked.parse(markdown);
+        if (this.currentFile !== file || this.currentPage !== page || this.mode !== 'markdown') return;
+        const html = DOMPurify.sanitize(marked.parse(markdown), { USE_PROFILES: { html: true } });
         container.innerHTML = `<div class="markdown-body">${html}</div>`;
+        loadMarkdownFigures(container, file.id, page);
         container.classList.add('text-mode');
 
         // 渲染数学公式
@@ -362,10 +439,10 @@ export class PreviewManager {
         result = result.replace(/([^\n\s])\$\$/g, '$1\n$$');
         result = result.replace(/\$\$([^\n\s$])/g, '$$\n$1');
         
-        // 6. 修复百分号 % 在 LaTeX 中是注释符
-        result = result.replace(/(\d)%(?!\s*\$)/g, '$1\\%');
-        result = result.replace(/(\d)％/g, '$1\\%');
-        
+        // Only escape percentages inside math; Markdown image URLs use percent encoding.
+        result = result.replace(/\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$(?:\\.|[^$\\\n])+\$/g,
+            math => math.replace(/(\d)[%％]/g, '$1\\%'));
+
         // 7. 清理多余的空行
         result = result.replace(/\n{3,}/g, '\n\n');
         
@@ -383,6 +460,8 @@ export class PreviewManager {
 
     private async renderCodeMode(container: HTMLElement) {
         if (!this.currentFile) return;
+        const file = this.currentFile;
+        const page = this.currentPage;
 
         // 检查缓存
         let markdown = this.markdownCache.get(this.currentPage);
@@ -392,17 +471,14 @@ export class PreviewManager {
             this.showLoading(container, `正在识别第 ${this.currentPage} 页...`);
             
             try {
-                markdown = await invoke<string>('convert_page_to_markdown', {
-                    fileId: this.currentFile.id,
-                    pageNumber: this.currentPage
-                });
+                markdown = await this.requestMarkdown(file.id, page);
+                if (this.currentFile !== file) return;
                 // 规范化 LaTeX 代码
                 markdown = this.normalizeLatex(markdown);
-                this.markdownCache.set(this.currentPage, markdown);
-                this.hideLoading();
+                this.markdownCache.set(page, markdown);
             } catch (error) {
+                if (this.currentFile !== file) return;
                 console.error('OCR 识别失败:', error);
-                this.hideLoading();
                 container.innerHTML = `
                     <div class="empty-state error-state">
                         <i class="bi bi-exclamation-triangle"></i>
@@ -434,34 +510,9 @@ export class PreviewManager {
         }
     }
 
-    async convertToMarkdown() {
-        if (!this.currentFile) return;
-
-        try {
-            const markdown = await invoke<string>('convert_page_to_markdown', {
-                fileId: this.currentFile.id,
-                pageNumber: this.currentPage
-            });
-            
-            this.markdownCache.set(this.currentPage, markdown);
-            
-            // 切换到 Markdown 模式
-            this.mode = 'markdown';
-            document.querySelectorAll('.tab-btn').forEach(btn => {
-                btn.classList.remove('active');
-                if ((btn as HTMLElement).dataset.mode === 'markdown') {
-                    btn.classList.add('active');
-                }
-            });
-            
-            await this.renderCurrentPage();
-        } catch (error) {
-            console.error('转换 Markdown 失败:', error);
-        }
-    }
-
     async prevPage() {
         if (this.currentPage > 1) {
+            this.clearCitation();
             this.currentPage--;
             this.updatePageControls();
             // 在 markdown/code 模式下，翻页时自动触发 OCR
@@ -475,6 +526,7 @@ export class PreviewManager {
 
     async nextPage() {
         if (this.currentPage < this.totalPages) {
+            this.clearCitation();
             this.currentPage++;
             this.updatePageControls();
             // 在 markdown/code 模式下，翻页时自动触发 OCR
@@ -489,6 +541,7 @@ export class PreviewManager {
     async goToPage(page: number) {
         if (page >= 1 && page <= this.totalPages) {
             this.currentPage = page;
+            this.clearCitation();
             this.updatePageControls();
             // 在 markdown/code 模式下，跳转页面时自动触发 OCR
             if ((this.mode === 'markdown' || this.mode === 'code') && !this.markdownCache.has(this.currentPage)) {
@@ -510,6 +563,7 @@ export class PreviewManager {
     // 清除当前页面缓存并重新识别
     async refreshCurrentPage() {
         if (!this.currentFile) return;
+        const file = this.currentFile;
         
         const container = document.getElementById('preview-content');
         if (!container) return;
@@ -527,6 +581,8 @@ export class PreviewManager {
             console.error('清除缓存失败:', error);
         }
         
+        if (this.currentFile !== file) return;
+
         // 重新识别
         if (this.mode === 'markdown' || this.mode === 'code') {
             await this.renderCurrentPageWithOCR();

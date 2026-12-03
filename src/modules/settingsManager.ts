@@ -1,9 +1,11 @@
+import { configureChatShortcut } from './questionChat';
 // 设置管理模块
 
 import { invoke } from '@tauri-apps/api/tauri';
 import { open } from '@tauri-apps/api/dialog';
 import { listen } from '@tauri-apps/api/event';
 import { getThemeManager } from '../main';
+import { LocalOcrManager } from './localOcrManager';
 
 // 定义解除监听函数类型
 type UnlistenFn = () => void;
@@ -37,6 +39,8 @@ export interface ModelConfig {
 }
 
 export interface AppConfig {
+    chat_modifier_enter?: boolean;
+    chat_assistant_identity?: string;
     storage_path: string;
     theme: string;
     models: ModelConfig[];
@@ -120,10 +124,12 @@ const PROVIDER_CONFIG: Record<string, { name: string; defaultUrl: string; icon: 
 };
 
 export class SettingsManager {
+    private localOcr = new LocalOcrManager(() => this.loadConfig());
     private config: AppConfig | null = null;
     private selectedProvider: string = '';
 
     async init() {
+        this.localOcr.init();
         await this.loadConfig();
         this.bindNavigationEvents();
         this.bindProviderCardEvents();
@@ -143,6 +149,7 @@ export class SettingsManager {
     }
 
     private switchSection(section: string) {
+        this.localOcr.setVisible(section === 'tools');
         // 更新导航项
         document.querySelectorAll('.settings-nav-item').forEach(item => {
             item.classList.toggle('active', item.getAttribute('data-section') === section);
@@ -202,6 +209,12 @@ export class SettingsManager {
 
     private updateUI() {
         if (!this.config) return;
+
+        const shortcut = document.getElementById('chat-send-key') as HTMLSelectElement | null;
+        const identity = document.getElementById('chat-assistant-identity') as HTMLTextAreaElement | null;
+        if (shortcut) shortcut.value = this.config.chat_modifier_enter ? 'modifier-enter' : 'enter';
+        if (identity) identity.value = this.config.chat_assistant_identity ?? '';
+        configureChatShortcut(this.config.chat_modifier_enter === true);
 
         // 更新存储路径
         const pathInput = document.getElementById('input-storage-path') as HTMLInputElement;
@@ -373,6 +386,7 @@ export class SettingsManager {
     }
 
     hideSettings() {
+        this.localOcr.setVisible(false);
         const modal = document.getElementById('settings-modal');
         if (modal) {
             modal.style.display = 'none';
@@ -390,6 +404,8 @@ export class SettingsManager {
         this.config.reading_model = readingSelect?.value || '';
         this.config.analysis_model = analysisSelect?.value || '';
         this.config.solving_model = solvingSelect?.value || '';
+        this.config.chat_modifier_enter = (document.getElementById('chat-send-key') as HTMLSelectElement | null)?.value === 'modifier-enter';
+        this.config.chat_assistant_identity = (document.getElementById('chat-assistant-identity') as HTMLTextAreaElement | null)?.value.trim() ?? '';
 
         // 获取主题设置
         const themeRadio = document.querySelector('input[name="theme"]:checked') as HTMLInputElement;
@@ -408,6 +424,7 @@ export class SettingsManager {
 
         try {
             await invoke('save_config', { configData: this.config });
+            configureChatShortcut(this.config.chat_modifier_enter === true);
             
             // 应用主题
             const themeManager = getThemeManager();
@@ -681,6 +698,7 @@ export class SettingsManager {
         installBtn.disabled = true;
         
         if (badge) {
+            badge.removeAttribute('data-tone');
             badge.textContent = '安装中';
             badge.classList.add('installing');
             badge.classList.remove('installed');
@@ -722,6 +740,7 @@ export class SettingsManager {
             if (badge) {
                 badge.textContent = '安装失败';
                 badge.classList.remove('installing', 'installed');
+                badge.setAttribute('data-tone', 'error');
             }
             
             console.error('安装 MinerU 失败:', error);
@@ -764,6 +783,7 @@ export class SettingsManager {
             
             // 更新状态徽章
             if (badge) {
+                badge.removeAttribute('data-tone');
                 if (info.command_available && info.models_downloaded) {
                     badge.textContent = '已就绪';
                     badge.classList.add('installed');
@@ -771,7 +791,7 @@ export class SettingsManager {
                 } else if (info.is_installed) {
                     badge.textContent = info.models_downloaded ? '已就绪' : '需下载模型';
                     badge.classList.remove('installed');
-                    badge.classList.add('installing');
+                    badge.setAttribute('data-tone', 'warning');
                 } else {
                     badge.textContent = '未安装';
                     badge.classList.remove('installed', 'installing');
@@ -975,6 +995,7 @@ export class SettingsManager {
         btn.disabled = true;
 
         if (badge) {
+            badge.removeAttribute('data-tone');
             badge.textContent = '安装中';
             badge.classList.add('installing');
             badge.classList.remove('installed');
@@ -1014,6 +1035,7 @@ export class SettingsManager {
             if (badge) {
                 badge.textContent = '安装失败';
                 badge.classList.remove('installing', 'installed');
+                badge.setAttribute('data-tone', 'error');
             }
             
             console.error('安装 modelscope 失败:', error);
@@ -1038,6 +1060,7 @@ export class SettingsManager {
         btn.disabled = true;
 
         if (badge) {
+            badge.removeAttribute('data-tone');
             badge.textContent = '下载中';
             badge.classList.add('installing');
             badge.classList.remove('installed');
@@ -1077,6 +1100,7 @@ export class SettingsManager {
             if (badge) {
                 badge.textContent = '下载失败';
                 badge.classList.remove('installing', 'installed');
+                badge.setAttribute('data-tone', 'error');
             }
             
             console.error('下载主模型失败:', error);
@@ -1101,6 +1125,7 @@ export class SettingsManager {
         btn.disabled = true;
 
         if (badge) {
+            badge.removeAttribute('data-tone');
             badge.textContent = '下载中';
             badge.classList.add('installing');
             badge.classList.remove('installed');
@@ -1140,6 +1165,7 @@ export class SettingsManager {
             if (badge) {
                 badge.textContent = '下载失败';
                 badge.classList.remove('installing', 'installed');
+                badge.setAttribute('data-tone', 'error');
             }
             
             console.error('下载 OCR 模型失败:', error);
